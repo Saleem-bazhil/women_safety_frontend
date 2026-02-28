@@ -10,6 +10,7 @@ export default function DashboardScreen({ navigation }: any) {
     const { logout } = useContext(AuthContext);
     const [isSOSActive, setIsSOSActive] = useState(false);
     const [recording, setRecording] = useState<Audio.Recording | null>(null);
+    const [sosAlertId, setSosAlertId] = useState<number | null>(null);
 
     const cleanupRecording = async () => {
         try {
@@ -19,6 +20,8 @@ export default function DashboardScreen({ navigation }: any) {
                     await recording.stopAndUnloadAsync();
                 }
             }
+            // Explicitly await the global recording cleanup for Expo SDK 50+
+            await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
         } catch (error) {
             console.warn("Cleanup recording error ignored:", error);
         }
@@ -78,11 +81,14 @@ export default function DashboardScreen({ navigation }: any) {
 
             // Call backend SOS endpoint
             try {
-                await api.post('/sos/', {
+                const response = await api.post('/sos/', {
                     latitude: lat,
                     longitude: lon,
                     status: 'active'
                 });
+                if (response.data && response.data.id) {
+                    setSosAlertId(response.data.id);
+                }
             } catch (apiErr: any) {
                 console.error("SOS API Error:", apiErr);
                 if (apiErr.response && apiErr.response.status === 401) {
@@ -94,8 +100,55 @@ export default function DashboardScreen({ navigation }: any) {
 
         } catch (e) {
             console.error("General SOS Error:", e);
-            Alert.alert('Error', 'An unexpected error occurred while triggering SOS.');
+            Alert.alert('Error', 'An unexpected error occurred while triggering SOS. Please try again.');
             setIsSOSActive(false);
+            await cleanupRecording();
+        }
+    };
+
+    const handleStopSOS = async () => {
+        setIsSOSActive(false);
+        try {
+            if (recording) {
+                await recording.stopAndUnloadAsync();
+                const uri = recording.getURI();
+                setRecording(null);
+
+                if (uri && sosAlertId) {
+                    // Upload the audio file to the existing SOS Alert
+                    try {
+                        const formData = new FormData();
+                        // Type casting for React Native FormData
+                        formData.append('audio_file', {
+                            uri: uri,
+                            name: 'sos_audio.m4a',
+                            type: 'audio/m4a'
+                        } as any);
+                        formData.append('status', 'resolved');
+
+                        await api.patch(`/sos/${sosAlertId}/`, formData, {
+                            headers: {
+                                'Content-Type': 'multipart/form-data',
+                            },
+                        });
+                        Alert.alert('SOS Stopped', 'Recording saved and uploaded successfully.');
+                    } catch (uploadErr) {
+                        console.error("Audio Upload Error:", uploadErr);
+                        Alert.alert('Upload Failed', 'SOS was stopped but the audio could not be uploaded.');
+                    }
+                } else {
+                    // If no recording or alert ID, just resolve it
+                    if (sosAlertId) {
+                        await api.patch(`/sos/${sosAlertId}/`, { status: 'resolved' });
+                    }
+                    Alert.alert('SOS Stopped', 'Emergency alert resolved.');
+                }
+            }
+        } catch (err) {
+            console.error("Error stopping SOS:", err);
+            Alert.alert('Error', 'An error occurred while stopping the SOS alert.');
+        } finally {
+            setSosAlertId(null);
         }
     };
 
@@ -110,25 +163,26 @@ export default function DashboardScreen({ navigation }: any) {
 
             <View className="flex-1 justify-center items-center">
                 {/* Large Circular SOS Button */}
-                <TouchableOpacity
-                    onPress={handleSOS}
-                    disabled={isSOSActive}
-                    className={`w-64 h-64 rounded-full justify-center items-center shadow-lg border-8 ${isSOSActive ? 'bg-red-800 border-red-900' : 'bg-red-600 border-red-200'}`}
-                    activeOpacity={0.7}
-                >
-                    {isSOSActive ? (
-                        <>
-                            <ActivityIndicator size="large" color="#ffffff" className="mb-2" />
-                            <Text className="text-white text-3xl font-bold">SOS ACTIVE</Text>
-                            <Text className="text-red-200 mt-2">Recording Audio...</Text>
-                        </>
-                    ) : (
-                        <>
-                            <Text className="text-white text-6xl font-extrabold tracking-widest">SOS</Text>
-                            <Text className="text-white mt-2 font-semibold">Press in Emergency</Text>
-                        </>
-                    )}
-                </TouchableOpacity>
+                {isSOSActive ? (
+                    <TouchableOpacity
+                        onPress={handleStopSOS}
+                        className="w-64 h-64 rounded-full justify-center items-center shadow-lg border-8 bg-red-800 border-red-900"
+                        activeOpacity={0.7}
+                    >
+                        <ActivityIndicator size="large" color="#ffffff" className="mb-2" />
+                        <Text className="text-white text-3xl font-bold text-center">STOP{"\n"}SOS</Text>
+                        <Text className="text-red-200 mt-2 text-center text-xs px-4">Tap to stop recording & send</Text>
+                    </TouchableOpacity>
+                ) : (
+                    <TouchableOpacity
+                        onPress={handleSOS}
+                        className="w-64 h-64 rounded-full justify-center items-center shadow-lg border-8 bg-red-600 border-red-200"
+                        activeOpacity={0.7}
+                    >
+                        <Text className="text-white text-6xl font-extrabold tracking-widest">SOS</Text>
+                        <Text className="text-white mt-2 font-semibold">Press in Emergency</Text>
+                    </TouchableOpacity>
+                )}
             </View>
 
             <View className="flex-row justify-around mt-8 mb-4">

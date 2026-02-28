@@ -19,9 +19,6 @@ export default function AboutScreen({ navigation }: any) {
                 <Text className="text-center text-gray-600 mb-8 px-4">
                     Dedicated to women's safety. This application allows for instant SOS alerts, background location tracking, and quick emergency contacts coordination.
                 </Text>
-
-                <Text className="font-bold text-gray-800 mt-8 mb-2">Developer info:</Text>
-                <Text className="text-gray-500">Antigravity AI Agent</Text>
             </View>
         </SafeAreaView>
     );
